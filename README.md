@@ -37,6 +37,16 @@ It is recommended to use version 6.x of Kibana. This version is used internally 
 - Blacklist Function: Supports setting a blacklist to prevent complex statements from causing pressure on ClickHouse.
 - Query Template Function: Supports syntax monitoring after removing time to facilitate quick problem location. Used in conjunction with the blacklist function, it can effectively ensure the stability of ClickHouse.
 - Query Circuit Breaker: Supports advanced features such as configuring the maximum query time range.
+- Semi-structured Data: Supports experimental ClickHouse 22.3–23.x `JSON` / `Object('json')` columns. JSON subfields are discovered and can be used in filters, sorting and aggregations like ordinary fields.
+
+#### JSON / Semi-structured Data
+
+CKibana registers leaf fields such as `event.type` and `event.actor.login` in the index pattern. The experimental type was tested with ClickHouse 22.3 and 23.8. On newer versions, only selected queries on explicitly typed JSON paths have been tested. Dynamic path discovery remains unverified.
+
+- `allow_experimental_object_type=1` must be enabled when creating/writing the ClickHouse table.
+- Subfields are read via `desc <table> SETTINGS describe_include_subcolumns=1, describe_extend_object_types=1`; only fields that appear in already-written data are exposed.
+- Hit queries return JSON parent fields as nested JSON objects for display.
+- Array subfields of JSON do not support range queries (same as ordinary Array fields).
 
 #### Supported Aggregation Syntax:
 

@@ -31,6 +31,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.http.HttpStatus;
 
 import java.util.*;
+import java.util.regex.Pattern;
 
 @Slf4j
 public class ProxyUtils {
@@ -43,6 +44,16 @@ public class ProxyUtils {
 
     private static final List<String> NUMBER_TYPE = Arrays.asList("UInt8", "UInt16", "UInt32", "UInt64",
             "Int8", "Int16", "Int32", "Int64", "Float32", "Float64", "Decimal");
+
+    /**
+     * ck JSON父字段下的数组size内部子列后缀，如event.tags.size0.
+     */
+    private static final Pattern ARRAY_SIZE_SUB_COLUMN_PATTERN = Pattern.compile("size\\d+");
+
+    /**
+     * 字段名中的层级分隔符.
+     */
+    private static final String FIELD_LEVEL_SEPARATOR = ".";
 
     /**
      * 从es的interval str（30s）中解析数字和单位（30,s）.
@@ -81,6 +92,81 @@ public class ProxyUtils {
         result = Utils.trimPrefix(result, "LowCardinality");
         result = Utils.trimByPrefixAndSuffixChars(result, "(", ")");
         return result;
+    }
+
+    /**
+     * 是否为JSON类字段，包括实验特性Object('json')与JSON类型.
+     * JSON父字段不能直接参与比较，查询时需使用其子字段.
+     *
+     * @param type ck类型
+     * @return 是否为JSON类字段
+     */
+    public static boolean isJsonType(String type) {
+        String result = Utils.trimPrefix(type, "Array");
+        result = Utils.trimPrefix(result, "Nullable");
+        result = Utils.trimPrefix(result, "LowCardinality");
+        result = Utils.trimByPrefixAndSuffixChars(result, "(", ")");
+        return "JSON".equals(result) || result.startsWith("JSON(")
+                || "Object".equals(result) || result.startsWith("Object(");
+    }
+
+    /**
+     * 合并包含JSON子列的desc结果到普通desc结果中。
+     * 保留JSON父字段（查询时会被参数转换拦截），并补充可直接查询的叶子子字段，
+     * 同时过滤数组内部size子列和中间对象节点。
+     *
+     * @param baseColumns           普通desc结果
+     * @param columnsWithSubColumns 开启子列描述后的desc结果
+     * @return 合并后的列信息
+     */
+    public static Map<String, String> mergeJsonSubColumns(Map<String, String> baseColumns,
+                                                          Map<String, String> columnsWithSubColumns) {
+        Map<String, String> result = new LinkedHashMap<>(baseColumns);
+        Set<String> parents = new HashSet<>();
+        Map<String, String> leaves = new LinkedHashMap<>();
+        columnsWithSubColumns.forEach((name, type) -> {
+            if (baseColumns.containsKey(name) || isStorageSubColumn(name, columnsWithSubColumns) || isComplexColumnType(type)) {
+                return;
+            }
+            // 按路径寻找 JSON 父列，记录中间节点，避免在所有子列中两两查找。
+            for (int pos = name.lastIndexOf('.'); pos > 0; pos = name.lastIndexOf('.', pos - 1)) {
+                String prefix = name.substring(0, pos);
+                if (baseColumns.containsKey(prefix) && isJsonType(baseColumns.get(prefix))) {
+                    leaves.put(name, type);
+                    break;
+                }
+                parents.add(prefix);
+            }
+        });
+        leaves.keySet().removeAll(parents);
+        result.putAll(leaves);
+        return result;
+    }
+
+    /**
+     * 是否为不能直接参与比较的复杂类型，如JSON对象、Tuple、Nested、Map.
+     */
+    private static boolean isComplexColumnType(String type) {
+        return isJsonType(type) || type.startsWith("Tuple(") || type.startsWith("Nested(") || type.startsWith("Map(");
+    }
+
+    /**
+     * 根据父类型识别 ClickHouse 生成的内部子列。保留对象中的真实 size、size0 和 null 键。
+     */
+    private static boolean isStorageSubColumn(String name, Map<String, String> columns) {
+        int separatorIndex = name.lastIndexOf(FIELD_LEVEL_SEPARATOR);
+        if (separatorIndex <= 0) {
+            return false;
+        }
+        String suffix = name.substring(separatorIndex + 1);
+        String parentType = columns.getOrDefault(name.substring(0, separatorIndex), StringUtils.EMPTY);
+        if ("null".equals(suffix)) {
+            return parentType.startsWith("Nullable(");
+        }
+        if ("size".equals(suffix)) {
+            return isString(parentType);
+        }
+        return (isArrayType(parentType) || parentType.startsWith("Nested(")) && ARRAY_SIZE_SUB_COLUMN_PATTERN.matcher(suffix).matches();
     }
 
     /**
@@ -282,14 +368,17 @@ public class ProxyUtils {
             rangeConverted.setHigh(generateTimeFieldSqlWithFormatDateTime64ZoneShangHai(orgRange.getHigh(), ckFieldType));
             rangeConverted.setLow(generateTimeFieldSqlWithFormatDateTime64ZoneShangHai(orgRange.getLow(), ckFieldType));
         } else {
-            //ip
-            IPType ipType = ProxyUtils.getIpType(orgRange.getCkFieldType(), orgRange.getLow().toString());
-            if (null != ipType) {
+            Object bound = orgRange.getLow() != null ? orgRange.getLow() : orgRange.getHigh();
+            IPType ipType = getIpType(ckFieldType, Objects.toString(bound, ""));
+            if (ipType != null) {
                 rangeConverted.setCkFieldName(SqlUtils.generateIpSql(ckFieldName, ipType, false));
-                rangeConverted.setHigh(SqlUtils.generateIpSql(orgRange.getHigh(), ipType, true));
-                rangeConverted.setLow(SqlUtils.generateIpSql(orgRange.getLow(), ipType, true));
+                if (orgRange.getHigh() != null) {
+                    rangeConverted.setHigh(SqlUtils.generateIpSql(orgRange.getHigh(), ipType, true));
+                }
+                if (orgRange.getLow() != null) {
+                    rangeConverted.setLow(SqlUtils.generateIpSql(orgRange.getLow(), ipType, true));
+                }
             }
-
         }
         return rangeConverted;
     }
@@ -355,12 +444,8 @@ public class ProxyUtils {
      * ui字段名 转为es字段名.
      */
     public static String convertUiFieldToEsField(String orgField) {
-        String result = orgField;
-        if (isCaseIgnoreQuery(orgField) || isCaseIgnoreKeywordStringQuery(orgField)) {
-            result = result.replace(Constants.UI_PHRASE_CASE_IGNORE, StringUtils.EMPTY);
-        }
-        result = result.replace(Constants.ES_KEYWORD, StringUtils.EMPTY);
-        return result;
+        String result = StringUtils.removeEnd(orgField, Constants.ES_KEYWORD);
+        return StringUtils.removeEnd(result, Constants.UI_PHRASE_CASE_IGNORE);
     }
 
     /**
@@ -413,6 +498,7 @@ public class ProxyUtils {
 
     /**
      * 将字段名转换为sql中拼接的格式，添加符转义或json内解析函数.
+     * JSON子字段在ck中表现为带层级的物理子列（如event.type），整体转义即可访问。
      */
     public static String getFieldSqlPart(String ckField) {
         String fieldExpr = (checkIfExtensionInnerField(ckField) || ckField.startsWith(Constants.Symbol.BACK_QUOTE_CHAR)) ? "%s" : "`%s`";

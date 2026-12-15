@@ -37,9 +37,14 @@ public class ParamConvertUtils {
      * ui查询中fieldName转换为ckFieldName.
      */
     public static String convertUiFieldToCkField(Map<String, String> columns, String orgField) {
-        String result = ProxyUtils.convertUiFieldToEsField(orgField);
+        // JSON 可能含有名为 keyword 的真实子字段，优先保留完整路径。
+        String result = columns.containsKey(orgField) ? orgField : ProxyUtils.convertUiFieldToEsField(orgField);
         if (!columns.containsKey(result)) {
             result = StringUtils.trim(result);
+        }
+        // JSON父字段不能直接参与比较，仅支持其子字段查询
+        if (columns.containsKey(result) && ProxyUtils.isJsonType(columns.get(result))) {
+            throw new UnKnownFieldException(result);
         }
         // 未定义字段不支持查询
         if (!columns.containsKey(result) && !EsConstants.KIBANA_DEFAULT_SORT_FILEDS.contains(orgField)) {

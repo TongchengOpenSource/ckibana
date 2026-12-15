@@ -48,9 +48,9 @@ public class TermClauseStrategy implements ClauseStrategy {
             String ckFieldSqlPart = ProxyUtils.getFieldSqlPart(ckField);
             String ckFieldType = ProxyUtils.getCkFieldTypeByName(ckField, ckRequestContext.getColumns());
             if (ProxyUtils.isString(ckFieldType)) {
-                items.add(SqlUtils.getEqualsSql(ckFieldSqlPart, itemObject.getString(ckField), true));
+                items.add(SqlUtils.getEqualsSql(ckFieldSqlPart, itemObject.getString(each), true));
             } else {
-                Object value = ProxyUtils.convertValue(ckFieldType, ckField, itemObject.get(ckField), ckRequestContext.getIndexPattern().getTimeField());
+                Object value = ProxyUtils.convertValue(ckFieldType, ckField, itemObject.get(each), ckRequestContext.getIndexPattern().getTimeField());
                 items.add(SqlUtils.getEqualsSql(ckFieldSqlPart, value, false));
             }
             String condition = SqlUtils.getConditionString(SqlUtils.wrapFieldSpace(SqlConstants.OR), false, items.toArray(new String[0]));

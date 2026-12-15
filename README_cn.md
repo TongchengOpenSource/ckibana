@@ -30,6 +30,18 @@ CKibana是一个为了能够在原生kibana上直接使用ElasticSearch语法查
 - 黑名单功能: 支持设置黑名单来防止复杂语句造成ClickHouse压力
 - 查询模板功能: 支持按照去除时间后的语法监控,方便快速定位问题,配合黑名单功能一起使用可以很好的保障ClickHouse
 - 查询熔断: 支持配置最大查询时间范围等高级功能
+- 半结构化数据: 支持 ClickHouse 22.3–23.x 的实验性 `JSON` / `Object('json')` 类型，自动展开JSON子字段，可像普通字段一样用于过滤、排序和聚合。
+
+#### JSON/半结构化数据支持
+
+已验证 ClickHouse 22.3 和 23.8 的实验性 JSON 类型。新版 JSON 仅测试了显式声明类型的路径查询，尚未验证动态路径发现。
+
+ClickHouse 从 22.3 开始提供实验性的 `Object('json')` / `JSON` 类型。ckibana 会读取其叶子子字段（如 `event.type`、`event.actor.login`）并注册到 index pattern 中，可直接用于过滤、排序和聚合：
+
+- ClickHouse 需开启 `allow_experimental_object_type=1`（建表、写入时）。
+- 子字段通过 `desc <table> SETTINGS describe_include_subcolumns=1, describe_extend_object_types=1` 获取，仅已写入的数据中出现过的字段会被展示。
+- 明细查询会将 JSON 父字段还原为 JSON 对象展示。
+- JSON 中的数组子字段不支持 range 查询（与普通 Array 字段行为一致）。
 
 #### 支持的聚合语法：
 

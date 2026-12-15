@@ -48,12 +48,12 @@ public class TermsClauseStrategy implements ClauseStrategy {
             String ckFieldSqlPart = ProxyUtils.getFieldSqlPart(ckField);
             String ckFieldType = ProxyUtils.getCkFieldTypeByName(ckField, ckRequestContext.getColumns());
             if (ProxyUtils.isString(ckFieldType)) {
-                List<String> tempItems = JSONUtils.deserializeToList((List) itemObject.get(ckField), String.class);
+                List<String> tempItems = JSONUtils.deserializeToList((List) itemObject.get(each), String.class);
                 tempItems.forEach(fieldValue -> {
                     items.add(SqlUtils.getEqualsSql(ckFieldSqlPart, fieldValue, true));
                 });
             } else {
-                List<Object> tempItems = (List) itemObject.get(ckField);
+                List<Object> tempItems = (List) itemObject.get(each);
                 tempItems.forEach(fieldValue -> {
                     Object value = ProxyUtils.convertValue(ckFieldType, ckField, fieldValue, ckRequestContext.getIndexPattern().getTimeField());
                     items.add(SqlUtils.getEqualsSql(ckFieldSqlPart, value, false));
