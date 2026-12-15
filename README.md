@@ -41,7 +41,7 @@ It is recommended to use version 6.x of Kibana. This version is used internally 
 
 #### JSON / Semi-structured Data
 
-Tested with ClickHouse 22.3 and 23.8. The JSON type introduced in 24.8 has not been verified. ClickHouse 22.3 provides the experimental `Object('json')` / `JSON` type. CKibana discovers its leaf subfields (e.g. `event.type`, `event.actor.login`) and registers them in the index pattern, so they can be used in filters, sorting and aggregations:
+CKibana registers leaf fields such as `event.type` and `event.actor.login` in the index pattern. The experimental type was tested with ClickHouse 22.3 and 23.8. On newer versions, only selected queries on explicitly typed JSON paths have been tested. Dynamic path discovery remains unverified.
 
 - `allow_experimental_object_type=1` must be enabled when creating/writing the ClickHouse table.
 - Subfields are read via `desc <table> SETTINGS describe_include_subcolumns=1, describe_extend_object_types=1`; only fields that appear in already-written data are exposed.

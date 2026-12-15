@@ -34,7 +34,7 @@ CKibana是一个为了能够在原生kibana上直接使用ElasticSearch语法查
 
 #### JSON/半结构化数据支持
 
-已验证 ClickHouse 22.3 和 23.8，尚未验证 24.8 引入的新版 JSON 类型。
+已验证 ClickHouse 22.3 和 23.8 的实验性 JSON 类型。新版 JSON 仅测试了显式声明类型的路径查询，尚未验证动态路径发现。
 
 ClickHouse 从 22.3 开始提供实验性的 `Object('json')` / `JSON` 类型。ckibana 会读取其叶子子字段（如 `event.type`、`event.actor.login`）并注册到 index pattern 中，可直接用于过滤、排序和聚合：
 

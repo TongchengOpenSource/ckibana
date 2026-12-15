@@ -125,7 +125,7 @@ public class ProxyUtils {
         Set<String> parents = new HashSet<>();
         Map<String, String> leaves = new LinkedHashMap<>();
         columnsWithSubColumns.forEach((name, type) -> {
-            if (baseColumns.containsKey(name) || isArraySizeSubColumn(name, columnsWithSubColumns) || isComplexColumnType(type)) {
+            if (baseColumns.containsKey(name) || isStorageSubColumn(name, columnsWithSubColumns) || isComplexColumnType(type)) {
                 return;
             }
             // 按路径寻找 JSON 父列，记录中间节点，避免在所有子列中两两查找。
@@ -151,17 +151,22 @@ public class ProxyUtils {
     }
 
     /**
-     * 是否为数组类型内部的size子列，如event.tags.size0.
-     * 仅当父字段为数组/Nested类型时才视为内部子列，避免误过滤真实的size0字段.
+     * 根据父类型识别 ClickHouse 生成的内部子列。保留对象中的真实 size、size0 和 null 键。
      */
-    private static boolean isArraySizeSubColumn(String name, Map<String, String> columns) {
+    private static boolean isStorageSubColumn(String name, Map<String, String> columns) {
         int separatorIndex = name.lastIndexOf(FIELD_LEVEL_SEPARATOR);
-        if (separatorIndex <= 0
-                || !ARRAY_SIZE_SUB_COLUMN_PATTERN.matcher(name.substring(separatorIndex + 1)).matches()) {
+        if (separatorIndex <= 0) {
             return false;
         }
+        String suffix = name.substring(separatorIndex + 1);
         String parentType = columns.getOrDefault(name.substring(0, separatorIndex), StringUtils.EMPTY);
-        return isArrayType(parentType) || parentType.startsWith("Nested");
+        if ("null".equals(suffix)) {
+            return parentType.startsWith("Nullable(");
+        }
+        if ("size".equals(suffix)) {
+            return isString(parentType);
+        }
+        return (isArrayType(parentType) || parentType.startsWith("Nested(")) && ARRAY_SIZE_SUB_COLUMN_PATTERN.matcher(suffix).matches();
     }
 
     /**

@@ -109,6 +109,23 @@ public class JsonTypeSupportTest {
     }
 
     @Test
+    public void testTypedJsonStorageSubcolumns() {
+        Map<String, String> base = Map.of("event", "JSON(type Nullable(String), n Nullable(Int64), tags Array(String), size Int8)");
+        Map<String, String> columns = new LinkedHashMap<>(base);
+        columns.put("event.size", "Int8");
+        columns.put("event.n", "Nullable(Int64)");
+        columns.put("event.type", "Nullable(String)");
+        columns.put("event.tags", "Array(String)");
+        Map<String, String> expected = new LinkedHashMap<>(columns);
+        columns.put("event.n.null", "UInt8");
+        columns.put("event.type.null", "UInt8");
+        columns.put("event.type.size", "Nullable(UInt64)");
+        columns.put("event.tags.size0", "UInt64");
+        columns.put("event.tags.size", "Array(UInt64)");
+        Assert.assertEquals(expected, ProxyUtils.mergeJsonSubColumns(base, columns));
+    }
+
+    @Test
     public void testBuildColumnsSql() {
         Assert.assertEquals("desc `github_json`", CkService.buildColumnsSql("github_json", false));
         Assert.assertEquals("desc `github_json` FORMAT TabSeparatedWithNamesAndTypes"
