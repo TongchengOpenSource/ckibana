@@ -225,12 +225,9 @@ public class SqlUtils {
         IPType ipType = ProxyUtils.getIpType(type, value);
         if (null != ipType && ipType.getIsCkIpType()) {
             return String.format("%s %s", generateIpSql(fieldName, ipType, Boolean.FALSE), generateIpSql(value, ipType, Boolean.TRUE));
-        } else if (containsWildcard(value)) {
-            return getWildcardLikeSql(fieldName, value);
-        } else if (value.contains(Constants.CK_LIKE_SPLIT)) {
-            return String.format("%s like '%s'", fieldName, value);
         }
-        return String.format("%s like '%%%s%%'", fieldName, value);
+        String pattern = value.contains(Constants.CK_LIKE_SPLIT) ? value : "%" + value + "%";
+        return String.format("%s like '%s'", fieldName, escapeSqlLiteral(pattern));
     }
 
     /**
@@ -333,14 +330,13 @@ public class SqlUtils {
     }
 
     /**
-     * ClickHouse 字符串字面量中的反斜杠需要再次转义.
+     * 先处理反斜杠，再转义字符串字面量中的单引号.
      *
      * @param value LIKE 模式
      * @return SQL 字面量内容
      */
     private static String escapeSqlLiteral(String value) {
-        return value.replace(String.valueOf(Constants.Symbol.BACKSLASH_CHAR),
-                String.valueOf(Constants.Symbol.BACKSLASH_CHAR) + Constants.Symbol.BACKSLASH_CHAR);
+        return value.replace("\\", "\\\\").replace("'", "\\'");
     }
 
     /**
@@ -405,7 +401,7 @@ public class SqlUtils {
      */
     public static String getEqualsSql(String left, Object right, boolean isValueNeedSingleQuota) {
         if (isValueNeedSingleQuota) {
-            return String.format("(%s = '%s')", left, right);
+            return String.format("(%s = '%s')", left, escapeSqlLiteral(String.valueOf(right)));
         }
         return String.format("(%s = %s)", left, right);
     }
@@ -468,7 +464,7 @@ public class SqlUtils {
      */
     public static String getHasString(String field, Object str, boolean isString) {
         if (isString) {
-            return String.format("(has(%s,'%s'))", field, str);
+            return String.format("(has(%s,'%s'))", field, escapeSqlLiteral(String.valueOf(str)));
         }
         return String.format("(has(%s,%s))", field, str);
     }
@@ -482,7 +478,7 @@ public class SqlUtils {
      * @return String
      */
     public static String getCaseIgnoreString(String fieldName, String queryValue) {
-        return String.format(SqlConstants.FUNCTION_FOR_CASE_INSENSITIVE, fieldName, queryValue);
+        return String.format(SqlConstants.FUNCTION_FOR_CASE_INSENSITIVE, fieldName, escapeSqlLiteral(queryValue));
     }
 
     /**

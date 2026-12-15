@@ -15,8 +15,19 @@
  */
 package com.ly.ckibana.converter;
 
+import com.alibaba.fastjson2.JSONObject;
 import com.ly.ckibana.CommonTest;
+import com.ly.ckibana.model.compute.QueryClause;
+import com.ly.ckibana.model.compute.indexpattern.IndexPattern;
+import com.ly.ckibana.model.enums.QueryClauseType;
+import com.ly.ckibana.model.exception.UiException;
+import com.ly.ckibana.model.request.CkRequestContext;
+import com.ly.ckibana.strategy.clause.MatchPhraseClauseStrategy;
+import com.ly.ckibana.strategy.clause.QueryStringClauseStrategy;
+import org.junit.Assert;
 import org.junit.Test;
+
+import java.util.Map;
 
 /**
  * KQL/Lucene 常用语法兼容测试：- 排除、* 和 ? 通配符.
@@ -70,6 +81,72 @@ public class QueryStringKqlCompatTest extends CommonTest {
                 + "\"query\":\"s1value*\"}}],\"should\":[],\"must_not\":[]}}");
         String expectedSqls = "[\"SELECT count(1) as _count FROM `table1_all` PREWHERE ( (  `s1` like 's1value%' ) )\"]";
         doTest("KQL_WILDCARD", query, Boolean.FALSE, expectedSqls);
+    }
+
+    @Test
+    public void testPhraseRetainsLiteralCharacters() {
+        Assert.assertEquals("((`s1` = '/api?a=1'))", phrase("s1.keyword", "/api?a=1"));
+        Assert.assertEquals("((`s1` = '*'))", phrase("s1.keyword", "*"));
+        Assert.assertEquals("(`s1` like '%a?b*%')", phrase("s1", "a?b*"));
+    }
+
+    @Test
+    public void testExclusionsWithImplicitAnd() {
+        Assert.assertEquals(sql("s1:ok AND -s2:bad"), sql("s1:ok -s2:bad"));
+        Assert.assertEquals(sql("-s1:one AND -s2:two"), sql("-s1:one -s2:two"));
+        Assert.assertEquals(sql("(s1:a OR s1:b) AND -s2:c"), sql("(s1:a OR s1:b) -s2:c"));
+        Assert.assertTrue(sql("s1:ok OR -s2:bad").contains(" OR NOT "));
+        Assert.assertTrue(sql("s1:ok AND (-s2:bad OR s2:x)").contains("AND ( NOT "));
+    }
+
+    @Test
+    public void testExistenceByFieldType() {
+        Assert.assertTrue(sql("n:*").contains("isNotNull(`n`)"));
+        Assert.assertTrue(sql("-s1:*").contains("NOT  (isNotNull(`s1`) AND `s1` != '')"));
+        Assert.assertTrue(sql("s1:\\*").contains("like '*'"));
+    }
+
+    @Test(expected = UiException.class)
+    public void testNumericWildcardRejected() {
+        sql("n:12*");
+    }
+
+    @Test
+    public void testQuoteAndPatternEscaping() {
+        Assert.assertTrue(sql("s1:O'Rei*").contains("like 'O\\'Rei%'"));
+        Assert.assertTrue(sql("s1.keyword:O'Reilly").contains("= 'O\\'Reilly'"));
+        Assert.assertTrue(sql("s1:(\"O'Rei*\",\"a_b*\")").contains("like 'O\\'Rei%' OR `s1` like 'a\\\\_b%'"));
+        Assert.assertTrue(phrase("s1.keyword", "A\\B's").contains("= 'A\\\\B\\'s'"));
+    }
+
+    @Test
+    public void testKqlWildcardWithSpace() {
+        JSONObject params = JSONObject.parseObject("""
+                {"fields":["s1"],"query":"api v*"}
+                """);
+        Assert.assertTrue(queryString(params).contains("`s1` like 'api v%'"));
+    }
+
+    private String sql(String query) {
+        JSONObject params = new JSONObject();
+        params.put("query", query);
+        return queryString(params);
+    }
+
+    private String queryString(JSONObject params) {
+        return new QueryStringClauseStrategy().toSql(new QueryClause(context(), params, QueryClauseType.QUERY_STRING));
+    }
+
+    private String phrase(String field, String value) {
+        JSONObject params = new JSONObject();
+        params.put(field, value);
+        return new MatchPhraseClauseStrategy().toSql(new QueryClause(context(), params, QueryClauseType.MATCH_PHRASE));
+    }
+
+    private CkRequestContext context() {
+        CkRequestContext ctx = new CkRequestContext("127.0.0.1", new IndexPattern(), 100);
+        ctx.setColumns(Map.of("s1", "String", "s2", "String", "n", "Int32"));
+        return ctx;
     }
 
     private String buildQuery(String query) {

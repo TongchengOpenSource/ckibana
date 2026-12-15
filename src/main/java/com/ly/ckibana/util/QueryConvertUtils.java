@@ -15,9 +15,7 @@
  */
 package com.ly.ckibana.util;
 
-import com.ly.ckibana.constants.Constants;
-import com.ly.ckibana.constants.SqlConstants;
-import org.apache.commons.lang3.StringUtils;
+import java.util.Locale;
 
 /**
  * 查询转换工具类.
@@ -41,33 +39,25 @@ public class QueryConvertUtils {
      */
     public static String convertMatchPhraseToSql(String uiField, String ckFieldName, Object body, String type) {
         String value = (String) ProxyUtils.trimNull(body);
-        String result;
-        // 忽略大小写查询语法
-        if (ProxyUtils.isCaseIgnoreQuery(uiField) || ProxyUtils.isCaseIgnoreKeywordStringQuery(uiField)) {
-            result = SqlUtils.containsWildcard(value)
-                    ? SqlUtils.getCaseIgnoreWildcardSql(ckFieldName, value)
-                    : convertCaseIgnoreQueryToSql(uiField, ckFieldName, value);
-        } else if (ProxyUtils.isPreciseField(uiField)) {
-            // host或带.keyword精确查询；通配符查询仍需使用like
-            result = SqlUtils.containsWildcard(value)
-                    ? SqlUtils.getWildcardLikeSql(ckFieldName, value)
-                    : SqlUtils.getEqualsSql(ckFieldName, value, Boolean.TRUE);
-        } else {
-            result = SqlUtils.getLikeByType(ckFieldName, value, type);
+        if (ProxyUtils.isCaseIgnoreKeywordStringQuery(uiField)) {
+            return SqlUtils.getEqualsSql(SqlUtils.getLowerString(ckFieldName), value.toLowerCase(Locale.ROOT), true);
         }
-        return result;
+        if (ProxyUtils.isCaseIgnoreQuery(uiField)) {
+            return SqlUtils.getCaseIgnoreString(ckFieldName, value);
+        }
+        if (ProxyUtils.isPreciseField(uiField)) {
+            return SqlUtils.getEqualsSql(ckFieldName, value, true);
+        }
+        return SqlUtils.getLikeByType(ckFieldName, value, type);
     }
 
-    private static String convertCaseIgnoreQueryToSql(String field, String ckFieldName, Object body) {
-        String result;
-        if (ProxyUtils.isCaseIgnoreKeywordStringQuery(field)) {
-            StringUtils.replace(field, Constants.UI_PHRASE_CASE_IGNORE + Constants.ES_KEYWORD, StringUtils.EMPTY);
-            //忽略大小写精确查询
-            result = SqlUtils.getEqualsSql(SqlUtils.getLowerString(ProxyUtils.getPureColumnName(field)), body.toString().toLowerCase(), Boolean.TRUE);
-        } else {
-            //忽略大小写模糊查询
-            result = String.format(SqlConstants.FUNCTION_FOR_CASE_INSENSITIVE, ckFieldName, body);
+    /** 只有 query_string 解析通配符，match 和 match_phrase 保留原始值。 */
+    public static String convertQueryStringToSql(String field, String ckName, String value, String type) {
+        if (!SqlUtils.containsWildcard(value)) {
+            return convertMatchPhraseToSql(field, ckName, value, type);
         }
-        return result;
+        return ProxyUtils.isCaseIgnoreQuery(field) || ProxyUtils.isCaseIgnoreKeywordStringQuery(field)
+                ? SqlUtils.getCaseIgnoreWildcardSql(ckName, value)
+                : SqlUtils.getWildcardLikeSql(ckName, value);
     }
 }

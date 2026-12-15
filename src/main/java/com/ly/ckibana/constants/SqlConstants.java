@@ -40,7 +40,7 @@ public class SqlConstants {
 
     public static final String FUNCTION_FOR_CASE_INSENSITIVE = "(positionCaseInsensitive(%s, '%s') != 0)";
 
-    public static final String FUNCTION_TO_LOWER = "lower('%s')";
+    public static final String FUNCTION_TO_LOWER = "lower(%s)";
 
     /**
      * 聚合中使用的字段变量.

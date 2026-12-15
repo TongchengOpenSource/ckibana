@@ -66,14 +66,16 @@ Kibana's search bar can run in KQL or Lucene mode. CKibana supports Lucene query
 | Suffix wildcard | `field:*abc` | `field:*abc` | `field LIKE '%abc'` |
 | Infix wildcard | `field:a*c` | `field:a*c` | `field LIKE 'a%c'` |
 | Single character | not supported | `field:a?c` | `field LIKE 'a_c'` |
-| Field exists | `field:*` | `field:*` | `field` is not NULL |
+| Field exists | `field:*` | `field:*` | Non-null and, for strings, non-empty |
 | Range | `field >= 10 and field <= 20` | `field:[10 TO 20]` or `field:>=10 AND field:<=20` | comparison |
 | Multiple values | `field:(a or b)` | `field:(a,b)` | OR-combined conditions |
 | Exact match | `field.keyword:value` | `field.keyword:value` | `field = 'value'` |
 
 Notes:
 
-- Wildcards apply to string fields only; `*` becomes ClickHouse `%` and `?` becomes `_`.
+- In `query_string`, `*` and `?` match any sequence and one character respectively on string fields. A bare `field:*` checks field existence.
+- `match` and `match_phrase` keep literal `*` and `?` characters, including question marks in URLs.
+- `s1:ok -s2:bad` is equivalent to `s1:ok AND NOT s2:bad`.
 - Escape a literal `*` or `?` with a backslash, for example `field:abc\*`.
 - When the value contains no `*`/`?`, the existing extension is kept: a `%` in the value is passed to ClickHouse LIKE directly (for example `field:s1value%`).
 - KQL and Lucene use different operator casing: use `AND`/`OR`/`NOT` in Lucene mode. If a KQL expression is not covered by this table, turn KQL off and switch to Lucene:

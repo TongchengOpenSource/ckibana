@@ -19,6 +19,7 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.ly.ckibana.constants.Constants;
 import com.ly.ckibana.constants.MsgConstants;
+import com.ly.ckibana.constants.SqlConstants;
 import com.ly.ckibana.model.compute.QueryClause;
 import com.ly.ckibana.model.compute.QueryStringField;
 import com.ly.ckibana.model.enums.QueryClauseType;
@@ -48,7 +49,15 @@ public class QueryStringClauseStrategy implements ClauseStrategy {
     @Override
     public String toSql(QueryClause queryClause) {
         JSONObject params = queryClause.getParam();
-        String queryString = getQueryString(params);
+        String queryString = params.getString(Constants.QUERY);
+        JSONArray fields = params.getJSONArray(Constants.QUERY_FIELDS);
+        if (isSingleFieldQuery(fields, queryString)) {
+            // KQL 已将字段和值分开，保留值中的空格，避免重新拼接和拆词。
+            QueryStringClauseParseContext context = initQueryStringClauseParseContext();
+            context.setCurrField(fields.getString(0));
+            QueryStringClauseConverter converter = constructConverter(queryClause.getCkRequestContext(), context, queryString);
+            return String.format(" ( %s ) ", converter.toSql());
+        }
         if (isConditionEmptyOrMatchAll(queryString)) {
             return convertQueryStringToSql(queryClause.getCkRequestContext(), queryString);
         }
@@ -271,6 +280,11 @@ public class QueryStringClauseStrategy implements ClauseStrategy {
      */
     private void collectFieldAndLogicalOp(QueryStringClauseParseContext convertContext) {
         String fieldParagraph = convertContext.getPreParagraph();
+        List<QueryStringClauseConverter> previous = convertContext.getConverters();
+        if (StringUtils.isBlank(convertContext.getCurrLogicalOp()) && !previous.isEmpty()
+                && !Constants.Symbol.LEFT_PARENTHESIS.equals(previous.get(previous.size() - 1).getContent())) {
+            convertContext.setCurrLogicalOp(SqlUtils.wrapFieldSpace(SqlConstants.AND));
+        }
         if (!SqlUtils.isNegatedField(fieldParagraph)) {
             convertContext.setCurrField(fieldParagraph);
             return;
@@ -402,37 +416,16 @@ public class QueryStringClauseStrategy implements ClauseStrategy {
         return false;
     }
 
-    private boolean isConditionEmptyOrMatchAll(String queryString) {
-        return !Constants.MATCH_ALL.equals(queryString) && StringUtils.isNotBlank(queryString);
-    }
-
-    private String getQueryString(JSONObject obj) {
-        if (!obj.containsKey(Constants.QUERY)) {
-            return "";
-        }
-        return appendFieldForKqlWildcard(obj, obj.getString(Constants.QUERY));
-    }
-
-    /**
-     * KQL 通配符查询会生成 query_string:{fields:["field"], query:"abc*"}，此处在查询值前补全字段名.
-     *
-     * @param obj   query_string参数
-     * @param query 查询值
-     * @return 补全字段名后的查询值
-     */
-    private String appendFieldForKqlWildcard(JSONObject obj, String query) {
-        if (StringUtils.isBlank(query) || query.contains(Constants.Symbol.SINGLE_SPACE_STRING)
-                || query.contains(Constants.Symbol.COLON)) {
-            return query;
-        }
-        JSONArray fields = obj.getJSONArray(Constants.QUERY_FIELDS);
-        if (fields == null || fields.size() != 1) {
-            return query;
+    private boolean isSingleFieldQuery(JSONArray fields, String query) {
+        if (fields == null || fields.size() != 1 || StringUtils.isBlank(query) || query.contains(Constants.Symbol.COLON)) {
+            return false;
         }
         String field = fields.getString(0);
-        if (StringUtils.isBlank(field) || field.contains(Constants.Symbol.COLON)) {
-            return query;
-        }
-        return field + Constants.Symbol.COLON + query;
+        return StringUtils.isNotBlank(field) && !Constants.MATCH_ALL.equals(field)
+                && (!StringUtils.containsWhitespace(query) || SqlUtils.containsWildcard(query));
+    }
+
+    private boolean isConditionEmptyOrMatchAll(String queryString) {
+        return !Constants.MATCH_ALL.equals(queryString) && StringUtils.isNotBlank(queryString);
     }
 }

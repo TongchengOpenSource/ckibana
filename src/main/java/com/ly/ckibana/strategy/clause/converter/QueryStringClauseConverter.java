@@ -19,6 +19,7 @@ import com.ly.ckibana.constants.Constants;
 import com.ly.ckibana.constants.SqlConstants;
 import com.ly.ckibana.model.compute.QueryStringField;
 import com.ly.ckibana.model.enums.IPType;
+import com.ly.ckibana.model.exception.UiException;
 import com.ly.ckibana.util.ProxyUtils;
 import com.ly.ckibana.util.QueryConvertUtils;
 import com.ly.ckibana.util.SqlUtils;
@@ -56,6 +57,12 @@ public class QueryStringClauseConverter {
         String value = Utils.trimByPrefixAndSuffixChars(getExpr(), Constants.Symbol.DOUBLE_QUOTA, Constants.Symbol.DOUBLE_QUOTA);
         String ckFieldNameSql = ProxyUtils.getFieldSqlPart(field.getCkName());
         field.setCkName(ckFieldNameSql);
+        if (Constants.MATCH_ALL.equals(expr)) {
+            return String.format("%s %s", logicalOp, SqlUtils.getIsNotNullString(ckFieldNameSql, ProxyUtils.isString(field.getCkType())));
+        }
+        if (!ProxyUtils.isString(field.getCkType()) && SqlUtils.containsWildcard(value)) {
+            throw new UiException("仅字符串字段支持通配符查询: " + field.getName());
+        }
         // range操作
         if (isRangeQuery()) {
             return generateRangeSql();
@@ -78,7 +85,7 @@ public class QueryStringClauseConverter {
         if (ProxyUtils.isNumeric(field.getCkType())) {
             return generateNumericSql(value);
         } else if (ProxyUtils.isString(field.getCkType())) {
-            return String.format("%s %s", logicalOp, QueryConvertUtils.convertMatchPhraseToSql(field.getName(), field.getCkName(), value, field.getCkType()));
+            return String.format("%s %s", logicalOp, QueryConvertUtils.convertQueryStringToSql(field.getName(), field.getCkName(), value, field.getCkType()));
         } else if (null != ipType && ipType.getIsCkIpType()) {
             String ipSqlCkFieldName = SqlUtils.generateIpSql(ckFieldNameSql, ipType, Boolean.FALSE);
             String ipSqlValue = SqlUtils.generateIpSql(value, ipType, Boolean.TRUE);
@@ -142,13 +149,10 @@ public class QueryStringClauseConverter {
      * 生成sql 字段名 运算符 值.
      */
     private String generateInSql(String value) {
-        String pureValues = ProxyUtils.getPurValue(value);
         if (ProxyUtils.isString(getField().getCkType())) {
-            //字符类型 将in查询转换为or 查询。支持精确,模糊，忽略大小写检索功能
-            return generateStringInSql(pureValues);
-        } else {
-            return generateNotStringInSql(value, pureValues);
+            return generateStringInSql(value.substring(1, value.length() - 1));
         }
+        return generateNotStringInSql(value, ProxyUtils.getPurValue(value));
 
     }
 
@@ -180,23 +184,9 @@ public class QueryStringClauseConverter {
     private String generateStringInSql(String pureValues) {
         StringJoiner joiner = new StringJoiner(SqlUtils.wrapFieldSpace(SqlConstants.OR));
         for (String each : pureValues.split(Constants.Symbol.COMMA_QUOTA)) {
-            String sqlName = field.getCkName();
-            String sqlValue = ProxyUtils.getPurValue(each);
-            //.caseIngore或.caseIgnore.keyword
-            if (ProxyUtils.isCaseIgnoreKeywordStringQuery(field.getName())) {
-                sqlName = SqlUtils.getLowerString(sqlName);
-                sqlValue = sqlValue.toLowerCase();
-            }
-            String partSql = ProxyUtils.isPreciseField(field.getName())
-                    ? (SqlUtils.containsWildcard(sqlValue)
-                        ? SqlUtils.getWildcardLikeSql(sqlName, sqlValue)
-                        : SqlUtils.getEqualsSql(sqlName, sqlValue, Boolean.TRUE))
-                    : (ProxyUtils.isCaseIgnoreQuery(field.getName())
-                        ? (SqlUtils.containsWildcard(sqlValue)
-                            ? SqlUtils.getCaseIgnoreWildcardSql(sqlName, sqlValue)
-                            : SqlUtils.getCaseIgnoreString(sqlName, sqlValue))
-                        : SqlUtils.getLikeByType(sqlName, sqlValue, field.getCkType()));
-            joiner.add(partSql);
+            String value = each.trim();
+            value = value.startsWith("\"") ? StringUtils.unwrap(value, '"') : StringUtils.unwrap(value, '\'');
+            joiner.add(QueryConvertUtils.convertQueryStringToSql(field.getName(), field.getCkName(), value, field.getCkType()));
         }
         return String.format("%s %s", logicalOp, SqlUtils.wrapFiledNameWithParenthesis(joiner.toString()));
     }

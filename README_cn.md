@@ -58,14 +58,16 @@ Kibana 搜索框可使用 KQL 或 Lucene 两种查询语言。ckibana 兼容 Luc
 | 后缀通配 | `field:*abc` | `field:*abc` | `field LIKE '%abc'` |
 | 中间通配 | `field:a*c` | `field:a*c` | `field LIKE 'a%c'` |
 | 单字符通配 | 不支持 | `field:a?c` | `field LIKE 'a_c'` |
-| 字段存在 | `field:*` | `field:*` | `field` 非 NULL |
+| 字段存在 | `field:*` | `field:*` | 字段非 NULL，字符串还需非空 |
 | 范围 | `field >= 10 and field <= 20` | `field:[10 TO 20]` 或 `field:>=10 AND field:<=20` | 比较运算 |
 | 多值 | `field:(a or b)` | `field:(a,b)` | 多个条件 OR 组合 |
 | 精确匹配 | `field.keyword:value` | `field.keyword:value` | `field = 'value'` |
 
 说明：
 
-- 通配符仅对字符串字段生效；`*` 转换为 ClickHouse 的 `%`，`?` 转换为 `_`。
+- `query_string` 中的 `*` 和 `?` 分别匹配任意长度和单个字符，仅支持字符串字段。单独的 `field:*` 用于判断字段是否存在。
+- `match` 和 `match_phrase` 保留字面量 `*` 和 `?`，例如 URL 中的查询分隔符。
+- `s1:ok -s2:bad` 等价于 `s1:ok AND NOT s2:bad`。
 - 匹配字面量 `*`、`?` 时使用反斜杠转义，例如 `field:abc\*`。
 - 查询值中没有 `*`/`?` 时，保留原有扩展：值中的 `%` 直接作为 ClickHouse LIKE 通配符使用（例如 `field:s1value%`）。
 - KQL 与 Lucene 的 `and`/`or`/`not` 大小写不同：Lucene 模式下请使用 `AND`/`OR`/`NOT`。遇到上表中未覆盖的 KQL 语法时，请关闭 KQL 并切换为 Lucene：
