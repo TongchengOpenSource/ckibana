@@ -87,6 +87,9 @@ public class JsonTypeSupportTest {
         extendedColumns.put("event.tags", "Array(String)");
         extendedColumns.put("event.tags.size0", "UInt64");
         extendedColumns.put("event.type", "String");
+        extendedColumns.put("event.inner", "String");
+        extendedColumns.put("event.inner.child", "String");
+        extendedColumns.put("other.child", "String");
         extendedColumns.put("name", "String");
 
         Map<String, String> result = ProxyUtils.mergeJsonSubColumns(baseColumns, extendedColumns);
@@ -101,6 +104,7 @@ public class JsonTypeSupportTest {
         expected.put("event.size0", "UInt64");
         expected.put("event.tags", "Array(String)");
         expected.put("event.type", "String");
+        expected.put("event.inner.child", "String");
         Assert.assertEquals(expected, result);
     }
 
@@ -153,6 +157,8 @@ public class JsonTypeSupportTest {
         columns.put("@timestampDateTime", "DateTime64(3)");
         columns.put("event", "Object('json')");
         columns.put("event.n", "Int8");
+        columns.put("event.objs.a", "Array(String)");
+        columns.put("event.tags", "Array(String)");
         columns.put("event.type", "String");
         IndexPattern indexPattern = new IndexPattern();
         indexPattern.setIndex("github_json");
@@ -161,16 +167,27 @@ public class JsonTypeSupportTest {
         ckRequestContext.setTableName("github_json");
         ckRequestContext.setColumns(columns);
         ckRequestContext.setSize(1);
-        ckRequestContext.setSort("`event.n` DESC");
+        ckRequestContext.setSort("`event.n` DESC,`event.objs.a` ASC");
         ckRequestContext.setQuery("");
         DocValue docValue = new DocValue();
         docValue.setFieldName("event.type");
         docValue.setCkFieldName("event.type");
-        ckRequestContext.setDocValues(List.of(docValue));
-        ckRequestContext.setSortingFields(List.of(new SortedField("event.n", "event.n", SortType.DESC)));
+        DocValue nested = new DocValue();
+        nested.setFieldName("event.objs.a.keyword");
+        nested.setCkFieldName("event.objs.a");
+        DocValue tags = new DocValue();
+        tags.setFieldName("event.tags");
+        tags.setCkFieldName("event.tags");
+        ckRequestContext.setDocValues(List.of(docValue, nested, tags));
+        ckRequestContext.setSortingFields(List.of(new SortedField("event.n", "event.n", SortType.DESC),
+                new SortedField("event.objs.a.keyword", "event.objs.a", SortType.ASC)));
 
         JSONObject row = JSONObject.parseObject("{\"id\":1,\"@timestampDateTime\":\"2024-05-13 10:00:00\","
                 + "\"event\":\"{\\\"type\\\":\\\"PushEvent\\\",\\\"n\\\":7}\"}");
+        JSONObject event = JSONObject.parseObject(row.getString("event"));
+        event.put("objs", List.of(Map.of("a", "one"), Map.of(), Map.of("a", "two")));
+        event.put("tags", List.of("x", "y"));
+        row.put("event", event.toJSONString());
         Mockito.when(ckService.queryDataWithCacheAndStatus(Mockito.any(), Mockito.anyString()))
                 .thenReturn(Pair.of(List.of(row), false));
 
@@ -181,7 +198,10 @@ public class JsonTypeSupportTest {
         Assert.assertTrue(hit.getSource().get("event") instanceof JSONObject);
         Assert.assertEquals("PushEvent", ((JSONObject) hit.getSource().get("event")).getString("type"));
         Assert.assertEquals(List.of("PushEvent"), hit.getFields().get("event.type"));
+        Assert.assertEquals(List.of("one", "two"), hit.getFields().get("event.objs.a.keyword"));
+        Assert.assertEquals(List.of("x", "y"), hit.getFields().get("event.tags"));
         Assert.assertEquals(7, ((Number) hit.getSort().get(0)).intValue());
+        Assert.assertEquals(List.of("one", "two"), hit.getSort().get(1));
 
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
         Mockito.verify(ckService).queryDataWithCacheAndStatus(Mockito.any(), sqlCaptor.capture());

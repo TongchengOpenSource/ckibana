@@ -32,7 +32,6 @@ import org.springframework.http.HttpStatus;
 
 import java.util.*;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 @Slf4j
 public class ProxyUtils {
@@ -123,34 +122,25 @@ public class ProxyUtils {
     public static Map<String, String> mergeJsonSubColumns(Map<String, String> baseColumns,
                                                           Map<String, String> columnsWithSubColumns) {
         Map<String, String> result = new LinkedHashMap<>(baseColumns);
-        List<String> jsonColumns = baseColumns.entrySet().stream()
-                .filter(entry -> isJsonType(entry.getValue()))
-                .map(Map.Entry::getKey)
-                .collect(Collectors.toList());
-        for (String jsonColumn : jsonColumns) {
-            result.putAll(collectLeafSubColumns(jsonColumn, columnsWithSubColumns));
-        }
-        return result;
-    }
-
-    /**
-     * 收集JSON字段下可直接查询的叶子子列.
-     */
-    private static Map<String, String> collectLeafSubColumns(String jsonColumn, Map<String, String> columnsWithSubColumns) {
-        String prefix = jsonColumn + FIELD_LEVEL_SEPARATOR;
-        Map<String, String> subColumns = new LinkedHashMap<>();
+        Set<String> parents = new HashSet<>();
+        Map<String, String> leaves = new LinkedHashMap<>();
         columnsWithSubColumns.forEach((name, type) -> {
-            if (name.startsWith(prefix) && !isArraySizeSubColumn(name, columnsWithSubColumns)
-                    && !isComplexColumnType(type)) {
-                subColumns.put(name, type);
+            if (baseColumns.containsKey(name) || isArraySizeSubColumn(name, columnsWithSubColumns) || isComplexColumnType(type)) {
+                return;
+            }
+            // 按路径寻找 JSON 父列，记录中间节点，避免在所有子列中两两查找。
+            for (int pos = name.lastIndexOf('.'); pos > 0; pos = name.lastIndexOf('.', pos - 1)) {
+                String prefix = name.substring(0, pos);
+                if (baseColumns.containsKey(prefix) && isJsonType(baseColumns.get(prefix))) {
+                    leaves.put(name, type);
+                    break;
+                }
+                parents.add(prefix);
             }
         });
-        Set<String> intermediateColumns = subColumns.keySet().stream()
-                .filter(name -> subColumns.keySet().stream()
-                        .anyMatch(child -> child.startsWith(name + FIELD_LEVEL_SEPARATOR)))
-                .collect(Collectors.toSet());
-        intermediateColumns.forEach(subColumns::remove);
-        return subColumns;
+        leaves.keySet().removeAll(parents);
+        result.putAll(leaves);
+        return result;
     }
 
     /**
@@ -373,14 +363,17 @@ public class ProxyUtils {
             rangeConverted.setHigh(generateTimeFieldSqlWithFormatDateTime64ZoneShangHai(orgRange.getHigh(), ckFieldType));
             rangeConverted.setLow(generateTimeFieldSqlWithFormatDateTime64ZoneShangHai(orgRange.getLow(), ckFieldType));
         } else {
-            //ip
-            IPType ipType = ProxyUtils.getIpType(orgRange.getCkFieldType(), orgRange.getLow().toString());
-            if (null != ipType) {
+            Object bound = orgRange.getLow() != null ? orgRange.getLow() : orgRange.getHigh();
+            IPType ipType = getIpType(ckFieldType, Objects.toString(bound, ""));
+            if (ipType != null) {
                 rangeConverted.setCkFieldName(SqlUtils.generateIpSql(ckFieldName, ipType, false));
-                rangeConverted.setHigh(SqlUtils.generateIpSql(orgRange.getHigh(), ipType, true));
-                rangeConverted.setLow(SqlUtils.generateIpSql(orgRange.getLow(), ipType, true));
+                if (orgRange.getHigh() != null) {
+                    rangeConverted.setHigh(SqlUtils.generateIpSql(orgRange.getHigh(), ipType, true));
+                }
+                if (orgRange.getLow() != null) {
+                    rangeConverted.setLow(SqlUtils.generateIpSql(orgRange.getLow(), ipType, true));
+                }
             }
-
         }
         return rangeConverted;
     }
@@ -446,12 +439,8 @@ public class ProxyUtils {
      * ui字段名 转为es字段名.
      */
     public static String convertUiFieldToEsField(String orgField) {
-        String result = orgField;
-        if (isCaseIgnoreQuery(orgField) || isCaseIgnoreKeywordStringQuery(orgField)) {
-            result = result.replace(Constants.UI_PHRASE_CASE_IGNORE, StringUtils.EMPTY);
-        }
-        result = result.replace(Constants.ES_KEYWORD, StringUtils.EMPTY);
-        return result;
+        String result = StringUtils.removeEnd(orgField, Constants.ES_KEYWORD);
+        return StringUtils.removeEnd(result, Constants.UI_PHRASE_CASE_IGNORE);
     }
 
     /**

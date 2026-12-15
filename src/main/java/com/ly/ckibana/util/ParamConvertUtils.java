@@ -37,7 +37,8 @@ public class ParamConvertUtils {
      * ui查询中fieldName转换为ckFieldName.
      */
     public static String convertUiFieldToCkField(Map<String, String> columns, String orgField) {
-        String result = ProxyUtils.convertUiFieldToEsField(orgField);
+        // JSON 可能含有名为 keyword 的真实子字段，优先保留完整路径。
+        String result = columns.containsKey(orgField) ? orgField : ProxyUtils.convertUiFieldToEsField(orgField);
         if (!columns.containsKey(result)) {
             result = StringUtils.trim(result);
         }

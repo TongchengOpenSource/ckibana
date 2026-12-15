@@ -88,6 +88,43 @@ public class JsonTypeDslTest extends CommonTest {
                 + "{\"term\":{\"event\":\"PushEvent\"}}]}}}");
     }
 
+    @Test
+    public void testKeywordTermAndTermsUseOriginalValues() throws Exception {
+        CkRequestContext ctx = parseJsonRequest("""
+                {"query":{"bool":{"must":[{"term":{"event.type.keyword":"Push"}},
+                 {"terms":{"event.type.keyword":["Push","Pull"]}},{"term":{"event.keyword":"real"}}]}}}
+                """);
+        Assert.assertTrue(ctx.getQuery(), ctx.getQuery().contains("`event.type` = 'Push'"));
+        Assert.assertTrue(ctx.getQuery(), ctx.getQuery().contains("`event.type` = 'Pull'"));
+        Assert.assertTrue(ctx.getQuery(), ctx.getQuery().contains("`event.keyword` = 'real'"));
+        Assert.assertFalse(ctx.getQuery(), ctx.getQuery().contains("'null'"));
+    }
+
+    @Test
+    public void testKeywordAggregationAndSorting() throws Exception {
+        CkRequestContext ctx = parseJsonRequest("""
+                {"query":{"bool":{"must":[]}},"aggs":{"2":{"terms":{"field":"event.type.keyword","size":5}}},
+                 "sort":[{"event.type.keyword":{"order":"asc"}}],"docvalue_fields":["event.type.keyword"]}
+                """);
+        String sql = ctx.getAggs().get(0).buildCkRequest(ctx).buildToStr();
+        Assert.assertTrue(sql, sql.contains("`event.type` as `2_event.type`"));
+        Assert.assertEquals("event.type", ctx.getDocValues().get(0).getCkFieldName());
+        Assert.assertEquals("`event.type` ASC", ctx.getSort());
+    }
+
+    @Test
+    public void testSingleBoundRanges() throws Exception {
+        CkRequestContext ctx = parseJsonRequest("""
+                {"query":{"bool":{"must":[{"range":{"event.n":{"lt":5}}},{"range":{"event.n":{"gte":1}}},
+                 {"range":{"event.ip":{"lte":"10.0.0.2"}}},{"range":{"event.ip":{"gt":"10.0.0.1"}}}]}}}
+                """);
+        String sql = ctx.getQuery();
+        Assert.assertTrue(sql, sql.contains("`event.n` < 5"));
+        Assert.assertTrue(sql, sql.contains("`event.n` >= 1"));
+        Assert.assertTrue(sql, sql.contains("IPv4StringToNumOrDefault(`event.ip`) <= IPv4StringToNum('10.0.0.2')"));
+        Assert.assertTrue(sql, sql.contains("IPv4StringToNumOrDefault(`event.ip`) > IPv4StringToNum('10.0.0.1')"));
+    }
+
     private CkRequestContext parseJsonRequest(String searchQueryJson) throws Exception {
         initKibanaProperty();
         Map<String, String> columns = new LinkedHashMap<>();
@@ -96,6 +133,8 @@ public class JsonTypeDslTest extends CommonTest {
         columns.put("event.actor.login", "String");
         columns.put("event.n", "Int64");
         columns.put("event.type", "String");
+        columns.put("event.keyword", "String");
+        columns.put("event.ip", "String");
         Map<String, Map<String, String>> tableColumnsCache = new HashMap<>();
         tableColumnsCache.put(JSON_TABLE, columns);
         IndexPattern indexPattern = new IndexPattern();

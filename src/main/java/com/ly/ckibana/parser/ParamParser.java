@@ -181,6 +181,12 @@ public class ParamParser {
         AggsParam result = JSONUtils.copy(baseAggsParam);
         String aggField = aggSetting.getString(FIELD);
         Map<String, String> supportColumns = baseAggsParam.getColumns();
+        if (StringUtils.endsWith(aggField, Constants.ES_KEYWORD) && !supportColumns.containsKey(aggField)) {
+            String physicalField = StringUtils.removeEnd(aggField, Constants.ES_KEYWORD);
+            if (supportColumns.containsKey(physicalField) && ProxyUtils.isString(supportColumns.get(physicalField))) {
+                aggField = physicalField;
+            }
+        }
         if (!validAggField(aggType, aggField, supportColumns)) {
             throw new UnSupportAggsTypeException(aggType.toUpperCase(), aggField, AggType.getAggTypes());
         }

@@ -394,14 +394,26 @@ public class HitsResultParser {
         if (hitSource.containsKey(fieldName)) {
             return hitSource.get(fieldName);
         }
-        Object current = hitSource;
-        for (String part : fieldName.split("\\.")) {
-            if (!(current instanceof Map)) {
-                return null;
+        return readPath(hitSource, fieldName.split("\\."), 0);
+    }
+
+    private Object readPath(Object current, String[] path, int index) {
+        if (current instanceof List<?> items) {
+            List<Object> values = new ArrayList<>();
+            for (Object item : items) {
+                Object value = readPath(item, path, index);
+                if (value instanceof List<?> nested) {
+                    values.addAll(nested);
+                } else if (value != null) {
+                    values.add(value);
+                }
             }
-            current = ((Map<?, ?>) current).get(part);
+            return values;
         }
-        return current;
+        if (index == path.length) {
+            return current;
+        }
+        return current instanceof Map<?, ?> map ? readPath(map.get(path[index]), path, index + 1) : null;
     }
 
     /**
@@ -416,11 +428,11 @@ public class HitsResultParser {
         List<DocValue> docValues = ckRequestContext.getDocValues();
         for (DocValue each : docValues) {
             String uiField = each.getFieldName();
-            Object value = getHitFieldValue(hit, ProxyUtils.convertUiFieldToEsField(uiField));
+            Object value = getHitFieldValue(hit, each.getCkFieldName());
             if (value == null) {
                 continue;
             }
-            fields.put(uiField, List.of(value));
+            fields.put(uiField, value instanceof List<?> ? value : List.of(value));
         }
         hitTemp.setFields(fields);
     }
@@ -436,8 +448,7 @@ public class HitsResultParser {
         List<Object> sort = new ArrayList<>();
         List<SortedField> sortedFields = ckRequestContext.getSortingFields();
         for (SortedField each : sortedFields) {
-            String uiField = each.getOrgFiledName();
-            sort.add(getHitFieldValue(v, ProxyUtils.convertUiFieldToEsField(uiField)));
+            sort.add(getHitFieldValue(v, each.getCkFieldName()));
         }
         hitTemp.setSort(sort);
     }
