@@ -15,9 +15,11 @@
  */
 package com.ly.ckibana.strategy.clause;
 
+import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.ly.ckibana.constants.Constants;
 import com.ly.ckibana.constants.MsgConstants;
+import com.ly.ckibana.constants.SqlConstants;
 import com.ly.ckibana.model.compute.QueryClause;
 import com.ly.ckibana.model.compute.QueryStringField;
 import com.ly.ckibana.model.enums.QueryClauseType;
@@ -47,7 +49,15 @@ public class QueryStringClauseStrategy implements ClauseStrategy {
     @Override
     public String toSql(QueryClause queryClause) {
         JSONObject params = queryClause.getParam();
-        String queryString = getQueryString(params);
+        String queryString = params.getString(Constants.QUERY);
+        JSONArray fields = params.getJSONArray(Constants.QUERY_FIELDS);
+        if (isSingleFieldQuery(fields, queryString)) {
+            // KQL 已将字段和值分开，保留值中的空格，避免重新拼接和拆词。
+            QueryStringClauseParseContext context = initQueryStringClauseParseContext();
+            context.setCurrField(fields.getString(0));
+            QueryStringClauseConverter converter = constructConverter(queryClause.getCkRequestContext(), context, queryString);
+            return String.format(" ( %s ) ", converter.toSql());
+        }
         if (isConditionEmptyOrMatchAll(queryString)) {
             return convertQueryStringToSql(queryClause.getCkRequestContext(), queryString);
         }
@@ -253,7 +263,7 @@ public class QueryStringClauseStrategy implements ClauseStrategy {
             convertContext.setCurrLogicalOp(joinLogicalOp(currentParagraph, preParagraph));
         } else if (SqlUtils.isColonSymbol(currentParagraph)) {
             //当前为冒号。截取上一个段落为key
-            convertContext.setCurrField(convertContext.getPreParagraph());
+            collectFieldAndLogicalOp(convertContext);
         } else if (SqlUtils.isColonSymbol(convertContext.getPreParagraph())) {
             //前一段为冒号，解析value
             currentParagraph = getValueAndUpdateCurrentParagraphPos(convertContext, paragraphs);
@@ -263,6 +273,26 @@ public class QueryStringClauseStrategy implements ClauseStrategy {
         return currentParagraph;
     }
     
+    /**
+     * 收集字段名。字段前的 - 表示排除查询（KQL/Lucene 语法），转为 NOT 逻辑.
+     *
+     * @param convertContext 解析上下文
+     */
+    private void collectFieldAndLogicalOp(QueryStringClauseParseContext convertContext) {
+        String fieldParagraph = convertContext.getPreParagraph();
+        List<QueryStringClauseConverter> previous = convertContext.getConverters();
+        if (StringUtils.isBlank(convertContext.getCurrLogicalOp()) && !previous.isEmpty()
+                && !Constants.Symbol.LEFT_PARENTHESIS.equals(previous.get(previous.size() - 1).getContent())) {
+            convertContext.setCurrLogicalOp(SqlUtils.wrapFieldSpace(SqlConstants.AND));
+        }
+        if (!SqlUtils.isNegatedField(fieldParagraph)) {
+            convertContext.setCurrField(fieldParagraph);
+            return;
+        }
+        convertContext.setCurrField(fieldParagraph.substring(1));
+        convertContext.setCurrLogicalOp(SqlUtils.joinNegation(convertContext.getCurrLogicalOp()));
+    }
+
     /**
      * 初始化queryString解析参数.
      *
@@ -386,14 +416,16 @@ public class QueryStringClauseStrategy implements ClauseStrategy {
         return false;
     }
 
-    private boolean isConditionEmptyOrMatchAll(String queryString) {
-        return !Constants.MATCH_ALL.equals(queryString) && StringUtils.isNotBlank(queryString);
+    private boolean isSingleFieldQuery(JSONArray fields, String query) {
+        if (fields == null || fields.size() != 1 || StringUtils.isBlank(query) || query.contains(Constants.Symbol.COLON)) {
+            return false;
+        }
+        String field = fields.getString(0);
+        return StringUtils.isNotBlank(field) && !Constants.MATCH_ALL.equals(field)
+                && (!StringUtils.containsWhitespace(query) || SqlUtils.containsWildcard(query));
     }
 
-    private String getQueryString(JSONObject obj) {
-        if (obj.containsKey(Constants.QUERY)) {
-            return obj.getString(Constants.QUERY);
-        }
-        return "";
+    private boolean isConditionEmptyOrMatchAll(String queryString) {
+        return !Constants.MATCH_ALL.equals(queryString) && StringUtils.isNotBlank(queryString);
     }
 }
